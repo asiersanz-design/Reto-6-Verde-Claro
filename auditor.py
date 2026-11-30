@@ -36,13 +36,65 @@ class BaseDataset:
         columnas=None,
         umbral_grande_mb=100.0,
     ):
-        self.ruta_entrada = Path(ruta_entrada)
+        self.ruta_entrada = ruta_entrada
         self.chunk_size = chunk_size
         self.columnas = columnas
         self.umbral_grande_mb = umbral_grande_mb
 
-        if not self.ruta_entrada.exists() or not self.ruta_entrada.is_file():
-            raise ErrorDatos(f"No se encuentra el archivo: {self.ruta_entrada}")
+    @property
+    def ruta_entrada(self):
+        """Devuelve la ruta al fichero CSV de origen.
+
+        :return: Ruta del CSV de entrada.
+        :rtype: Path
+        """
+        return self._ruta_entrada
+
+    @ruta_entrada.setter
+    def ruta_entrada(self, valor):
+        ruta = Path(valor)
+        if not ruta.exists() or not ruta.is_file():
+            raise ErrorDatos(f"No se encuentra el archivo: {ruta}")
+        self._ruta_entrada = ruta
+
+    @property
+    def chunk_size(self):
+        """Devuelve el numero de filas por bloque.
+
+        :return: Tamano de bloque.
+        :rtype: int
+        """
+        return self._chunk_size
+
+    @chunk_size.setter
+    def chunk_size(self, valor):
+        if isinstance(valor, bool) or not isinstance(valor, int) or valor <= 0:
+            raise ErrorDatos("chunk_size debe ser un entero mayor que 0.")
+        self._chunk_size = valor
+
+    @property
+    def umbral_grande_mb(self):
+        """Devuelve el umbral en MB para tratar un CSV como grande.
+
+        :return: Umbral en MB.
+        :rtype: float
+        """
+        return self._umbral_grande_mb
+
+    @umbral_grande_mb.setter
+    def umbral_grande_mb(self, valor):
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0:
+            raise ErrorDatos("umbral_grande_mb debe ser mayor o igual que 0.")
+        self._umbral_grande_mb = float(valor)
+
+    @property
+    def tamano_mb(self):
+        """Calcula el tamano del fichero CSV en megabytes (solo lectura).
+
+        :return: Tamano en MB.
+        :rtype: float
+        """
+        return self._ruta_entrada.stat().st_size / (1024 * 1024)
 
     def es_grande(self):
         """Indica si el CSV supera ``umbral_grande_mb``.
@@ -50,8 +102,7 @@ class BaseDataset:
         :return: ``True`` si el archivo supera el umbral en MB.
         :rtype: bool
         """
-        tamano_mb = self.ruta_entrada.stat().st_size / (1024 * 1024)
-        return tamano_mb > self.umbral_grande_mb
+        return self.tamano_mb > self.umbral_grande_mb
 
     def leer_bloques(self):
         """Abre el CSV por bloques con ``pd.read_csv``.
@@ -265,12 +316,10 @@ class AuditorDatos(BaseDataset):
                     tipos[col] = str(dtype)
 
             total_filas += len(bloque)
-            for h in pd.util.hash_pandas_object(bloque, index=False):
-                h_int = int(h)
-                if h_int in hashes_vistos:
-                    duplicados += 1
-                else:
-                    hashes_vistos.add(h_int)
+            hashes_lista = pd.util.hash_pandas_object(bloque, index=False).tolist()
+            antes = len(hashes_vistos)
+            hashes_vistos.update(hashes_lista)
+            duplicados += len(hashes_lista) - (len(hashes_vistos) - antes)
 
             bloques_o_muestras.append(bloque.head(10_000) if es_grande else bloque)
 
@@ -311,7 +360,7 @@ class AuditorDatos(BaseDataset):
 
         resumen = {
             "archivo": str(self.ruta_entrada),
-            "tamano_mb": round(self.ruta_entrada.stat().st_size / (1024 * 1024), 2),
+            "tamano_mb": round(self.tamano_mb, 2),
             "total_filas": total_filas,
             "total_columnas": len(muestra_inicial.columns),
             "duplicados_exactos": duplicados,

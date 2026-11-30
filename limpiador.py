@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
 from auditor import AuditorDatos, BaseDataset, ErrorDatos
@@ -78,6 +79,14 @@ class LimpiadorDatos(BaseDataset):
             if col in df.columns:
                 df[col] = df[col].replace({k: (np.nan if v is None else v) for k, v in mapa.items()})
 
+        cols_outliers = set(reglas.get("outliers", {}).keys())
+        cols_drop_na = [
+            col for col, acc in reglas.get("nulos", {}).items()
+            if acc == "eliminar_filas" and col in df.columns and col not in cols_outliers
+        ]
+        if cols_drop_na:
+            df = df.dropna(subset=cols_drop_na)
+
         for col, ops in reglas.get("texto", {}).items():
             if col not in df.columns:
                 continue
@@ -97,7 +106,7 @@ class LimpiadorDatos(BaseDataset):
         for col, tipo in reglas.get("tipos", {}).items():
             if col in df.columns:
                 if str(tipo).startswith("datetime"):
-                    df[col] = pd.to_datetime(df[col], errors="coerce")
+                    df[col] = pd.to_datetime(df[col], format="mixed", errors="coerce")
                 else:
                     df[col] = df[col].astype(tipo)
 
@@ -110,16 +119,15 @@ class LimpiadorDatos(BaseDataset):
             else:
                 raise ErrorDatos(f"Regla de duplicados no valida: {dup_cfg}")
 
+            df = df.drop_duplicates(subset=subset)
             df_clave = df if subset is None else df[subset]
-            mascara = []
-            for h in pd.util.hash_pandas_object(df_clave, index=False):
-                h_int = int(h)
-                if h_int in hashes_vistos:
-                    mascara.append(False)
-                else:
-                    hashes_vistos.add(h_int)
-                    mascara.append(True)
-            df = df.loc[mascara].copy()
+            hashes_lista = pd.util.hash_pandas_object(df_clave, index=False).tolist()
+            if hashes_vistos.isdisjoint(hashes_lista):
+                hashes_vistos.update(hashes_lista)
+            else:
+                mascara = [h not in hashes_vistos for h in hashes_lista]
+                hashes_vistos.update(hashes_lista)
+                df = df.loc[mascara].copy()
 
         for col, accion in reglas.get("outliers", {}).items():
             if col not in df.columns or accion == "ignorar":
@@ -199,13 +207,15 @@ class LimpiadorDatos(BaseDataset):
                 df[col] = df[col].astype("float64")
         return df
 
-    def limpiar(self, reglas, resumen=None):
-        """Limpia el CSV por bloques y exporta a ``*_limpio.csv`` y ``*_limpio.parquet``.
+    def limpiar(self, reglas, resumen=None, guardar_csv=True):
+        """Limpia el CSV por bloques y exporta a ``*_limpio.parquet`` y opcionalmente ``*_limpio.csv``.
 
         :param reglas: Diccionario con las reglas de limpieza.
         :type reglas: dict
         :param resumen: Resumen opcional devuelto previamente por ``AuditorDatos.auditar()``.
         :type resumen: dict | None
+        :param guardar_csv: Si es ``True``, exporta tambien en CSV usando PyArrow.
+        :type guardar_csv: bool
         :return: Diccionario con rutas generadas en ``csv`` y ``parquet``.
         :rtype: dict
         :raises ErrorDatos: Si las reglas contienen opciones invalidas.
@@ -219,7 +229,8 @@ class LimpiadorDatos(BaseDataset):
 
         hashes_vistos = set()
         primer_bloque = True
-        writer = None
+        writer_pq = None
+        writer_csv = None
         esquema = None
         respaldo_vacio = None
 
@@ -232,44 +243,50 @@ class LimpiadorDatos(BaseDataset):
                         respaldo_vacio = limpio
                     continue
 
-                limpio.to_csv(
-                    salidas["csv"],
-                    mode="w" if primer_bloque else "a",
-                    header=primer_bloque,
-                    index=False,
-                )
                 if esquema is None:
                     tabla = pa.Table.from_pandas(limpio, preserve_index=False)
                     esquema = tabla.schema
-                    writer = pq.ParquetWriter(salidas["parquet"], esquema)
+                    writer_pq = pq.ParquetWriter(salidas["parquet"], esquema)
+                    if guardar_csv:
+                        writer_csv = pacsv.CSVWriter(salidas["csv"], esquema)
                 else:
                     tabla = pa.Table.from_pandas(limpio, schema=esquema, preserve_index=False, safe=False)
-                writer.write_table(tabla)
+
+                writer_pq.write_table(tabla)
+                if writer_csv is not None:
+                    writer_csv.write_table(tabla)
                 primer_bloque = False
 
             if primer_bloque and respaldo_vacio is not None:
-                respaldo_vacio.to_csv(salidas["csv"], mode="w", header=True, index=False)
                 tabla = pa.Table.from_pandas(respaldo_vacio, preserve_index=False)
-                writer = pq.ParquetWriter(salidas["parquet"], tabla.schema)
-                writer.write_table(tabla)
+                writer_pq = pq.ParquetWriter(salidas["parquet"], tabla.schema)
+                writer_pq.write_table(tabla)
+                if guardar_csv:
+                    writer_csv = pacsv.CSVWriter(salidas["csv"], tabla.schema)
+                    writer_csv.write_table(tabla)
         finally:
-            if writer is not None:
-                writer.close()
+            if writer_pq is not None:
+                writer_pq.close()
+            if writer_csv is not None:
+                writer_csv.close()
 
-        ruta_csv = salidas["csv"]
+        if guardar_csv:
+            ruta_csv = salidas["csv"]
+            print(f"Guardado CSV limpio: {ruta_csv}")
         ruta_pq = salidas["parquet"]
-        print(f"Guardado CSV limpio: {ruta_csv}")
         print(f"Guardado Parquet limpio: {ruta_pq}")
         return salidas
 
-    def ejecutar(self, reglas, resumen=None):
+    def ejecutar(self, reglas, resumen=None, guardar_csv=True):
         """Ejecuta la limpieza del dataset (polimorfismo de ``BaseDataset``).
 
         :param reglas: Diccionario con las reglas de limpieza.
         :type reglas: dict
         :param resumen: Resumen previo de ``AuditorDatos.auditar()``.
         :type resumen: dict | None
+        :param guardar_csv: Si es ``True``, exporta tambien en CSV.
+        :type guardar_csv: bool
         :return: Rutas de salida ``csv`` y ``parquet``.
         :rtype: dict
         """
-        return self.limpiar(reglas, resumen=resumen)
+        return self.limpiar(reglas, resumen=resumen, guardar_csv=guardar_csv)

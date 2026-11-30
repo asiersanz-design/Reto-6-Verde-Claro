@@ -141,3 +141,26 @@ def test_polimorfismo_base_dataset(tmp_path: Path) -> None:
     resumen = auditor.ejecutar(generar_graficos=False, imprimir=False)
     salidas = limpiador.ejecutar({"duplicados": "eliminar_exactos"}, resumen=resumen)
     assert salidas["parquet"].exists()
+
+
+def test_encapsulacion_y_validacion_properties(tmp_path: Path) -> None:
+    """Comprueba la encapsulacion y validacion mediante @property en BaseDataset."""
+    csv_origen = tmp_path / "prop.csv"
+    csv_origen.write_text("a,b\n1,x\n", encoding="utf-8")
+
+    with pytest.raises(ErrorDatos):
+        AuditorDatos(csv_origen, chunk_size=0)
+
+    with pytest.raises(ErrorDatos):
+        AuditorDatos(csv_origen, umbral_grande_mb=-1.0)
+
+    auditor = AuditorDatos(csv_origen)
+    with pytest.raises(ErrorDatos):
+        auditor.chunk_size = -10
+
+    with pytest.raises(ErrorDatos):
+        auditor.umbral_grande_mb = -5
+
+    assert auditor.tamano_mb >= 0.0
+    with pytest.raises(AttributeError):
+        auditor.tamano_mb = 10.0
