@@ -161,6 +161,6 @@ def test_encapsulacion_y_validacion_properties(tmp_path: Path) -> None:
     with pytest.raises(ErrorDatos):
         auditor.umbral_grande_mb = -5
 
-    assert auditor.tamano_mb >= 0.0
+    assert auditor.tamaño_mb >= 0.0
     with pytest.raises(AttributeError):
-        auditor.tamano_mb = 10.0
+        auditor.tamaño_mb = 10.0

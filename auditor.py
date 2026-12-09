@@ -1,9 +1,3 @@
-"""Modulo de auditoria exploratoria de datasets CSV para el Reto 6.
-
-Dataset de entrada: cualquier CSV en ``data/`` (por ejemplo,
-``data/minipuzzles_eventos_compra.csv`` o ``data/minipuzzles_eventos_juego.csv``).
-"""
-
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -24,18 +18,12 @@ class BaseDataset:
     :type chunk_size: int
     :param columnas: Columnas opcionales a cargar con ``usecols``.
     :type columnas: list[str] | None
-    :param umbral_grande_mb: Tamano en MB a partir del cual el archivo se trata como grande.
+    :param umbral_grande_mb: Tamaño en MB a partir del cual el archivo se trata como grande.
     :type umbral_grande_mb: float
     :raises ErrorDatos: Si el archivo no existe.
     """
 
-    def __init__(
-        self,
-        ruta_entrada,
-        chunk_size=200_000,
-        columnas=None,
-        umbral_grande_mb=100.0,
-    ):
+    def __init__(self,ruta_entrada,chunk_size=200_000,columnas=None,umbral_grande_mb=100.0,):
         self.ruta_entrada = ruta_entrada
         self.chunk_size = chunk_size
         self.columnas = columnas
@@ -61,7 +49,7 @@ class BaseDataset:
     def chunk_size(self):
         """Devuelve el numero de filas por bloque.
 
-        :return: Tamano de bloque.
+        :return: Tamaño de bloque.
         :rtype: int
         """
         return self._chunk_size
@@ -88,10 +76,10 @@ class BaseDataset:
         self._umbral_grande_mb = float(valor)
 
     @property
-    def tamano_mb(self):
-        """Calcula el tamano del fichero CSV en megabytes (solo lectura).
+    def tamaño_mb(self):
+        """Calcula el tamaño del fichero CSV en megabytes (solo lectura).
 
-        :return: Tamano en MB.
+        :return: Tamaño en MB.
         :rtype: float
         """
         return self._ruta_entrada.stat().st_size / (1024 * 1024)
@@ -102,7 +90,7 @@ class BaseDataset:
         :return: ``True`` si el archivo supera el umbral en MB.
         :rtype: bool
         """
-        return self.tamano_mb > self.umbral_grande_mb
+        return self.tamaño_mb > self.umbral_grande_mb
 
     def leer_bloques(self):
         """Abre el CSV por bloques con ``pd.read_csv``.
@@ -111,12 +99,7 @@ class BaseDataset:
         :raises ErrorDatos: Si ocurre un error al leer el CSV.
         """
         try:
-            return pd.read_csv(
-                self.ruta_entrada,
-                chunksize=self.chunk_size,
-                usecols=self.columnas,
-                low_memory=False,
-            )
+            return pd.read_csv(self.ruta_entrada,chunksize=self.chunk_size,usecols=self.columnas,low_memory=False)
         except Exception as exc:
             raise ErrorDatos(f"Error leyendo {self.ruta_entrada}: {exc}") from exc
 
@@ -159,14 +142,14 @@ class AuditorDatos(BaseDataset):
         """Calcula media, mediana, moda y outliers (IQR) para cada columna."""
         estadisticos = {}
         outliers = {}
+        cols_numericas = set(df_ref.select_dtypes(include="number").columns)
 
         for col in df_ref.columns:
             serie = df_ref[col].dropna()
             modas = serie.mode()
             moda = modas.iloc[0] if not modas.empty else None
 
-            es_numerica = pd.api.types.is_numeric_dtype(df_ref[col]) and not pd.api.types.is_bool_dtype(df_ref[col])
-            if not es_numerica or serie.empty:
+            if col not in cols_numericas or serie.empty:
                 estadisticos[col] = {"moda": moda}
                 continue
 
@@ -241,13 +224,13 @@ class AuditorDatos(BaseDataset):
     def _imprimir_resumen(self, resumen):
         """Muestra por pantalla el resumen completo de la auditoria."""
         archivo = resumen["archivo"]
-        mb = resumen["tamano_mb"]
+        tamaño_mb = resumen["tamaño_mb"]
         filas = resumen["total_filas"]
         cols = resumen["total_columnas"]
         dups = resumen["duplicados_exactos"]
         pct_dups = resumen["porcentaje_duplicados"]
 
-        print(f"=== AUDITORIA: {archivo} ({mb} MB) ===")
+        print(f"=== AUDITORIA: {archivo} ({tamaño_mb} MB) ===")
         print(f"Filas: {filas:,} | Columnas: {cols}")
         print("\n--- Primeras filas ---")
         self._mostrar_tabla(resumen["muestra_inicial"], mostrar_indice=False)
@@ -329,7 +312,7 @@ class AuditorDatos(BaseDataset):
         for col, cant in nulos_serie.items():
             if cant > 0 and tipos.get(col, "").startswith("int"):
                 tipos[col] = "float64"
-
+    
         nulos_dict = {}
         filas_tabla = []
         for col in muestra_inicial.columns:
@@ -338,11 +321,7 @@ class AuditorDatos(BaseDataset):
             nulos_dict[col] = {"nulos": cant, "porcentaje": pct}
             filas_tabla.append({"columna": col, "tipo": tipos.get(col, "?"), "nulos": cant, "porcentaje": pct})
 
-        tabla_nulos = (
-            pd.DataFrame(filas_tabla)
-            .sort_values(by=["nulos", "columna"], ascending=[False, True])
-            .reset_index(drop=True)
-        )
+        tabla_nulos = (pd.DataFrame(filas_tabla).sort_values(by=["nulos", "columna"], ascending=[False, True]).reset_index(drop=True))
 
         if es_grande:
             trozos = self._elegir_5_trozos(bloques_o_muestras)
@@ -360,7 +339,7 @@ class AuditorDatos(BaseDataset):
 
         resumen = {
             "archivo": str(self.ruta_entrada),
-            "tamano_mb": round(self.tamano_mb, 2),
+            "tamaño_mb": round(self.tamaño_mb, 2),
             "total_filas": total_filas,
             "total_columnas": len(muestra_inicial.columns),
             "duplicados_exactos": duplicados,

@@ -26,7 +26,7 @@ class LimpiadorDatos(BaseDataset):
     :type chunk_size: int
     :param columnas: Columnas opcionales a cargar con ``usecols``.
     :type columnas: list[str] | None
-    :param umbral_grande_mb: Tamano en MB a partir del cual el archivo se trata como grande.
+    :param umbral_grande_mb: Tamaño en MB a partir del cual el archivo se trata como grande.
     :type umbral_grande_mb: float
     """
 
@@ -66,7 +66,6 @@ class LimpiadorDatos(BaseDataset):
 
     def _limpiar_bloque(self, df, reglas, resumen, hashes_vistos):
         """Aplica todas las reglas de limpieza a un bloque del dataset."""
-        df = df.copy()
         cols_cfg = reglas.get("columnas", {})
         if "mantener" in cols_cfg:
             df = df[[c for c in cols_cfg["mantener"] if c in df.columns]]
@@ -84,6 +83,7 @@ class LimpiadorDatos(BaseDataset):
             col for col, acc in reglas.get("nulos", {}).items()
             if acc == "eliminar_filas" and col in df.columns and col not in cols_outliers
         ]
+        cols_drop_na_set = set(cols_drop_na)
         if cols_drop_na:
             df = df.dropna(subset=cols_drop_na)
 
@@ -106,7 +106,8 @@ class LimpiadorDatos(BaseDataset):
         for col, tipo in reglas.get("tipos", {}).items():
             if col in df.columns:
                 if str(tipo).startswith("datetime"):
-                    df[col] = pd.to_datetime(df[col], format="mixed", errors="coerce")
+                    serie_fecha = df[col].astype("string").str.replace(" UTC", "", regex=False)
+                    df[col] = pd.to_datetime(serie_fecha, format="ISO8601", errors="coerce")
                 else:
                     df[col] = df[col].astype(tipo)
 
@@ -157,7 +158,8 @@ class LimpiadorDatos(BaseDataset):
             if accion == "eliminar_columna":
                 df = df.drop(columns=[col])
             elif accion == "eliminar_filas":
-                df = df.dropna(subset=[col])
+                if col not in cols_drop_na_set:
+                    df = df.dropna(subset=[col])
             elif isinstance(accion, dict) and "valor_fijo" in accion:
                 df[col] = df[col].fillna(accion["valor_fijo"])
             elif accion in ("media", "mediana", "moda"):
@@ -168,8 +170,8 @@ class LimpiadorDatos(BaseDataset):
                 raise ErrorDatos(f"Accion de nulos no valida para {col}: {accion}")
         return df
 
-    def _homogeneizar_tipos(self, df, reglas, resumen):
-        """Asegura tipos consistentes entre bloques para exportar a Parquet sin errores."""
+    def _preparar_homogeneizacion(self, reglas, resumen):
+        """Calcula una sola vez los tipos destino para homogeneizar todos los bloques."""
         renombrar = reglas.get("columnas", {}).get("renombrar", {})
         tipos_glob = {renombrar.get(k, k): v for k, v in resumen.get("tipos", {}).items()}
         nulos_glob = {renombrar.get(k, k): v for k, v in resumen.get("nulos", {}).items()}
@@ -198,13 +200,20 @@ class LimpiadorDatos(BaseDataset):
             if es_float and tipos_glob.get(col, "").lower() not in ("string", "object"):
                 cols_float.add(col)
 
+        return tipos_glob, explicitos, cols_float
+
+    def _homogeneizar_tipos(self, df, config_tipos):
+        """Asegura tipos consistentes entre bloques para exportar a Parquet sin errores."""
+        tipos_glob, explicitos, cols_float = config_tipos
         for col in df.columns:
             if col in explicitos:
                 continue
             if tipos_glob.get(col, "").lower() in ("string", "object") or df[col].dtype == "object":
-                df[col] = df[col].astype("string")
+                if str(df[col].dtype) != "string":
+                    df[col] = df[col].astype("string")
             elif col in cols_float and pd.api.types.is_numeric_dtype(df[col]):
-                df[col] = df[col].astype("float64")
+                if df[col].dtype != np.float64:
+                    df[col] = df[col].astype("float64")
         return df
 
     def limpiar(self, reglas, resumen=None, guardar_csv=True):
@@ -227,6 +236,7 @@ class LimpiadorDatos(BaseDataset):
             auditor = AuditorDatos(self.ruta_entrada, self.chunk_size, self.columnas, self.umbral_grande_mb)
             resumen = auditor.auditar(generar_graficos=False, imprimir=False)
 
+        config_tipos = self._preparar_homogeneizacion(reglas, resumen)
         hashes_vistos = set()
         primer_bloque = True
         writer_pq = None
@@ -237,7 +247,7 @@ class LimpiadorDatos(BaseDataset):
         try:
             for bloque in self.leer_bloques():
                 limpio = self._limpiar_bloque(bloque, reglas, resumen, hashes_vistos)
-                limpio = self._homogeneizar_tipos(limpio, reglas, resumen)
+                limpio = self._homogeneizar_tipos(limpio, config_tipos)
                 if limpio.empty:
                     if primer_bloque:
                         respaldo_vacio = limpio
