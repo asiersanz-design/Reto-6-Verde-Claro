@@ -18,34 +18,28 @@ resenas = soup.find_all("article", class_="resena")
 
 print("Número de reseñas:", len(resenas))
 
-resena = resenas[0]
+def obtener_texto(elemento):
+    return elemento.get_text(strip=True) if elemento else None
 
-id_resena = resena.get("id")
-valoracion = resena.find("span", class_="estrellas").get("data-rating")
-fecha_envio = resena.find("time", class_="fecha-envio").get("datetime")
+def obtener_atributo(elemento, atributo):
+    return elemento.get(atributo) if elemento else None
 
-print("ID:", id_resena)
-print("Valoración:", valoracion)
-print("Fecha de envío:", fecha_envio)
+datos = []
 
-fecha_actualizacion = resena.find("time", class_="fecha-actualizacion").get("datetime")
-paquete = resena.find("dd", class_="paquete").get_text(strip=True)
-idioma = resena.find("dd", class_="idioma").get_text(strip=True)
-dispositivo = resena.find("dd", class_="dispositivo").get_text(strip=True)
-version = resena.find("dd", class_="version").get_text(strip=True)
-codigo_version = resena.find("dd", class_="codigo-version").get_text(strip=True)
+for resena in resenas:
+    datos.append({
+        "id_resena": resena.get("id"),
+        "valoracion": obtener_atributo(resena.find("span", class_="estrellas"), "data-rating"),
+        "fecha_envio": obtener_atributo(resena.find("time", class_="fecha-envio"), "datetime"),
+        "fecha_actualizacion": obtener_atributo(resena.find("time", class_="fecha-actualizacion"), "datetime"),
+        "paquete": obtener_texto(resena.find("dd", class_="paquete")),
+        "idioma": obtener_texto(resena.find("dd", class_="idioma")),
+        "dispositivo": obtener_texto(resena.find("dd", class_="dispositivo")),
+        "version": obtener_texto(resena.find("dd", class_="version")),
+        "codigo_version": obtener_texto(resena.find("dd", class_="codigo-version")),
+        "texto": obtener_texto(resena.find("p", class_="texto")),
+        "enlace": obtener_atributo(resena.find("a", class_="enlace"), "href")
+    })
 
-texto = resena.find("p", class_="texto")
-texto = texto.get_text(strip=True) if texto else None
-
-enlace = resena.find("a", class_="enlace")
-enlace = enlace.get("href") if enlace else None
-
-print("Fecha de actualización:", fecha_actualizacion)
-print("Paquete:", paquete)
-print("Idioma:", idioma)
-print("Dispositivo:", dispositivo)
-print("Versión:", version)
-print("Código de versión:", codigo_version)
-print("Texto:", texto)
-print("Enlace:", enlace)
+print(datos[0])
+print("Total de reseñas extraídas:", len(datos))
