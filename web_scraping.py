@@ -2,6 +2,7 @@ import requests
 import time
 import math
 from bs4 import BeautifulSoup
+import pandas as pd
 
 headers = {"User-Agent": "Reto6-Verde-Claro-WebScraping/1.0"}
 
@@ -73,3 +74,22 @@ for mes, cantidad in meses.items():
 print("Total de reseñas:", total_resenas)
 print("Total de reseñas extraídas:", len(datos))
 print("Total de errores:", total_errores)
+
+df = pd.DataFrame(datos)
+
+print(df.head())
+print("Dimensiones del DataFrame:", df.shape)
+
+print("\nValores nulos por columna:")
+print(df.isnull().sum())
+
+print("\nReseñas duplicadas:")
+print(df.duplicated(subset=["id_resena"]).sum() if not df.empty else 0)
+
+print("\nTotal esperado:", sum(meses.values()))
+print("Total extraído:", len(df))
+print("Diferencia:", sum(meses.values()) - len(df))
+
+df.to_csv("data/resenas_puzztime.csv", index=False, encoding="utf-8-sig")
+
+print("Archivo CSV guardado correctamente.")
